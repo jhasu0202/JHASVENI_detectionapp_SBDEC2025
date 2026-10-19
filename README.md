@@ -63,21 +63,48 @@ A comprehensive Streamlit web application for detecting and analyzing heritage s
 
 ### Setup Instructions
 
-1. **Clone or navigate to the project directory:**
+1. **Clone the repository:**
+
    ```bash
-   cd /home/surendra208/Documents/jaya/aimoodmate/ai_app
+   git clone https://github.com/jhasu0202/Archaeological-ai.git
+   cd Archaeological-ai
    ```
 
-2. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
+2. **Create a virtual environment:**
+
+   Windows PowerShell:
+
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
    ```
 
-3. **Verify model file:**
-   Ensure the YOLOv11 model weights are present at:
+   macOS/Linux:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
    ```
-   /home/surendra208/Documents/jaya/aimoodmate/ai_app/best.pt
+
+3. **Install dependencies:**
+
+   ```bash
+   python -m pip install -r requirements.txt
    ```
+
+4. **Verify the model file:**
+
+   Ensure `best.pt` is present in the project root directory. The application requires this trained YOLO model for detection.
+
+   Git LFS must be installed to download the model when cloning the repository.
+
+5. **Start the application:**
+
+   ```bash
+   python -m streamlit run app.py
+   ```
+
+6. Open the local URL displayed in your terminal.
 
 ## 🎯 Usage
 
@@ -234,7 +261,7 @@ A comprehensive Streamlit web application for detecting and analyzing heritage s
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+No project license has been specified yet. Please contact the project owner for permission before redistributing or reusing this project.
 
 ## 🙏 Acknowledgments
 

@@ -120,10 +120,10 @@ def display_image_results():
             col1, col2 = st.columns(2)
             with col1:
                 st.markdown("**Original image**")
-                st.image(result['original_image'], use_column_width=True)
+                st.image(result['original_image'], width="stretch")
             with col2:
                 st.markdown("**Detected objects**")
-                st.image(result['annotated_image'], use_column_width=True)
+                st.image(result['annotated_image'], width="stretch")
 
             if result['detections']:
                 st.markdown("**Detection details**")
@@ -145,7 +145,7 @@ def display_image_results():
                         if idx < len(cols):
                             with cols[idx]:
                                 crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-                                st.image(crop_rgb, caption=f"Detection {idx + 1}", use_column_width=True)
+                                st.image(crop_rgb, caption=f"Detection {idx + 1}", width="stretch")
 
     st.markdown('<div class="section-heading">💾 Download Results</div>', unsafe_allow_html=True)
     col1, col2 = st.columns(2)

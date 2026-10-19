@@ -109,7 +109,7 @@ def display_video_controls(video_path, detection_manager):
     if st.session_state.get('video_detection_active', False):
         st.info("🔴 Detection in progress... Click Stop Detection to view results.")
         if 'current_frame' in st.session_state:
-            st.image(st.session_state.current_frame, caption="Live Detection", use_column_width=True)
+            st.image(st.session_state.current_frame, caption="Live Detection", width="stretch")
     elif 'video_detections' in st.session_state and st.session_state.video_detections and \
          'video_stats' not in st.session_state:
         detection_manager = st.session_state.detection_manager
@@ -153,7 +153,7 @@ def start_video_detection(video_path, detection_manager):
                 st.session_state.processed_frames.append(annotated_frame)
                 display_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
                 st.session_state.current_frame = display_frame
-                frame_placeholder.image(display_frame, caption="Live Detection", use_column_width=True)
+                frame_placeholder.image(display_frame, caption="Live Detection", width="stretch")
                 processed_frames += 1
                 progress = min(frame_count / max(total_frames, 1), 1.0)
                 progress_placeholder.progress(progress)
@@ -172,90 +172,136 @@ def start_video_detection(video_path, detection_manager):
     st.success("✅ Video detection complete!")
 
 def start_youtube_detection(detection_manager):
-    youtube_url = st.session_state.get('youtube_url')
+    """Download a YouTube video to a real file, then run the existing detector."""
+    import glob
+    import shutil
+
+    youtube_url = st.session_state.get("youtube_url")
     if not youtube_url:
         st.error("No YouTube URL provided!")
         return
+
+    temp_dir = None
+    cap = None
+    st.session_state.video_detection_active = True
+    st.session_state.video_detections = []
+    st.session_state.video_start_time = time.time()
+    st.session_state.processed_frames = []
+
+    frame_placeholder = st.empty()
+    progress_placeholder = st.empty()
+    stats_placeholder = st.empty()
+
     try:
-        st.session_state.video_detection_active = True
-        st.session_state.video_detections = []
-        st.session_state.video_start_time = time.time()
-        st.session_state.processed_frames = []
-        frame_placeholder = st.empty()
-        progress_placeholder = st.empty()
-        stats_placeholder = st.empty()
-        with st.spinner("Connecting to YouTube video..."):
-            try:
-                info_result = subprocess.run(['yt-dlp', '--dump-json', '--no-playlist', youtube_url], capture_output=True, text=True, timeout=30)
-                if info_result.returncode == 0:
-                    video_info = json.loads(info_result.stdout)
-                    video_duration = video_info.get('duration', 0)
-                    video_title = video_info.get('title', 'Unknown')
-                    st.info(f"📹 {video_title} ({video_duration}s)")
-                result = subprocess.run(['yt-dlp', '--get-url', '--format', 'best[ext=mp4]/best', youtube_url], capture_output=True, text=True, timeout=30)
-                if result.returncode == 0:
-                    stream_url = result.stdout.strip()
-                    st.success("✅ Connected to video stream!")
-                else:
-                    st.error("Failed to get video stream. Please check the URL.")
-                    return
-            except subprocess.TimeoutExpired:
-                st.error("Timeout connecting to YouTube. Please try again.")
+        with st.spinner("Downloading YouTube video..."):
+            temp_dir = tempfile.mkdtemp(prefix="heritage_video_")
+            output_template = os.path.join(temp_dir, "%(id)s.%(ext)s")
+
+            result = subprocess.run(
+                [
+                    sys.executable, "-m", "yt_dlp",
+                    "--js-runtimes", "node",
+                    "--no-playlist",
+                    "--max-filesize", "200M",
+                    "--merge-output-format", "mp4",
+                    "--output", output_template,
+                    youtube_url,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+
+            if result.returncode != 0:
+                st.error("Failed to download the YouTube video.")
+                st.code((result.stderr or result.stdout)[-2500:])
                 return
-            except FileNotFoundError:
-                st.error("yt-dlp not found. Please install: pip install yt-dlp")
+
+            # yt-dlp chooses the actual extension. Never guess the filename.
+            candidates = []
+            for pattern in ("*.mp4", "*.mkv", "*.webm", "*.mov", "*.m4v"):
+                candidates.extend(glob.glob(os.path.join(temp_dir, pattern)))
+            candidates = [p for p in candidates if os.path.isfile(p) and os.path.getsize(p) > 0]
+            if not candidates:
+                st.error("Download completed, but no video file was found.")
+                st.code((result.stdout or result.stderr)[-2000:])
                 return
+
+            candidates.sort(key=lambda p: (not p.lower().endswith(".mp4"), -os.path.getsize(p)))
+            video_path = candidates[0]
+            st.success("YouTube video downloaded successfully!")
+
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            st.error("OpenCV could not open the downloaded video file.")
+            st.caption(f"Downloaded file: {os.path.basename(video_path)}")
+            st.info("If this repeats, install FFmpeg and retry so yt-dlp can merge the video and audio formats.")
+            return
+
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not fps or fps <= 0:
+            fps = 30.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        duration = total_frames / fps if total_frames > 0 else 0.0
+        st.session_state.video_fps = fps
+        st.session_state.video_duration = duration
+
         frame_count = 0
         processed_frames = 0
-        cap = cv2.VideoCapture(stream_url)
-        if not cap.isOpened():
-            st.error("Failed to open video stream!")
-            return
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1000
-        duration = total_frames / fps if fps > 0 else 0
-        max_processing_time = 300
-        start_time = time.time()
-        try:
-            while (st.session_state.get('video_detection_active', False) and cap.isOpened() and (time.time() - start_time) < max_processing_time):
-                ret, frame = cap.read()
-                if not ret:
-                    time.sleep(0.1)
-                    continue
-                frame_count += 1
-                if frame_count % 2 == 0:
-                    annotated_frame, detections = detection_manager.process_video_frame(frame)
-                    st.session_state.video_detections.extend(detections)
-                    st.session_state.processed_frames.append(annotated_frame)
+        while st.session_state.get("video_detection_active", False) and cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
+
+            frame_count += 1
+            if frame_count % 2 == 0:
+                annotated_frame, detections = detection_manager.process_video_frame(frame)
+                st.session_state.video_detections.extend(detections)
+                st.session_state.processed_frames.append(annotated_frame)
+                processed_frames += 1
+
+                # Update the Streamlit interface less frequently to reduce overhead.
+                if processed_frames % 5 == 0 or (total_frames > 0 and frame_count >= total_frames):
                     display_frame = cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB)
                     st.session_state.current_frame = display_frame
-                    frame_placeholder.image(display_frame, caption="Live YouTube Detection", use_column_width=True)
-                    processed_frames += 1
-                    progress = min(frame_count / max(total_frames, 1), 1.0)
-                    progress_placeholder.progress(progress)
-                    current_time = time.time() - st.session_state.video_start_time
-                    stats_placeholder.markdown(f"**Frames:** {processed_frames} | **Detections:** {len(st.session_state.video_detections)} | **Time:** {current_time:.1f}s")
-                time.sleep(0.01)
-        except Exception as e:
-            st.error(f"Error during YouTube detection: {str(e)}")
-        finally:
-            cap.release()
-            st.session_state.video_detection_active = False
-            if st.session_state.video_detections:
-                stats = detection_manager.get_class_statistics([st.session_state.video_detections])
-                st.session_state.video_stats = stats
-                st.session_state.video_results = True
-                st.session_state.video_duration = time.time() - st.session_state.video_start_time
-                st.session_state.video_fps = fps
-        total_detections = len(st.session_state.video_detections)
-        processing_time = time.time() - st.session_state.video_start_time
-        st.success(f"✅ YouTube detection complete! Found {total_detections} objects in {processing_time:.1f}s")
-        frame_placeholder.empty()
-        progress_placeholder.empty()
-        stats_placeholder.empty()
+                    frame_placeholder.image(
+                        display_frame,
+                        caption="Live YouTube Detection",
+                        width="stretch",
+                    )
+                    if total_frames > 0:
+                        progress_placeholder.progress(min(frame_count / total_frames, 1.0))
+                    elapsed = time.time() - st.session_state.video_start_time
+                    stats_placeholder.markdown(
+                        f"**Frames processed:** {processed_frames} | "
+                        f"**Detections:** {len(st.session_state.video_detections)} | "
+                        f"**Elapsed:** {elapsed:.1f}s"
+                    )
+
+        if st.session_state.video_detections:
+            st.session_state.video_stats = detection_manager.get_class_statistics(
+                [st.session_state.video_detections]
+            )
+            st.session_state.video_results = True
+
+        st.session_state.video_duration = duration or (
+            time.time() - st.session_state.video_start_time
+        )
+        st.success(
+            f"YouTube detection complete! Processed {processed_frames} frames and "
+            f"found {len(st.session_state.video_detections)} detections."
+        )
+
+    except subprocess.TimeoutExpired:
+        st.error("YouTube download timed out. Try a shorter video or try again later.")
     except Exception as e:
-        st.error(f"Error processing YouTube video: {str(e)}")
+        st.error(f"Error processing YouTube video: {e}")
+    finally:
+        if cap is not None:
+            cap.release()
         st.session_state.video_detection_active = False
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 def stop_video_detection():
     st.session_state.video_detection_active = False
@@ -334,7 +380,7 @@ def display_video_results():
         for idx, frame in enumerate(sample_frames[:6]):
             with cols[idx % 3]:
                 frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                st.image(frame_rgb, caption=f"Frame {idx + 1}", use_column_width=True)
+                st.image(frame_rgb, caption=f"Frame {idx + 1}", width="stretch")
 
     st.markdown('<div class="section-heading">💾 Download Results</div>', unsafe_allow_html=True)
     col1, col2, col3 = st.columns(3)
